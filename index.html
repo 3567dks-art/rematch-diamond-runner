@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+<title>리매치 게임 — 다이아 러너</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { height:100%; background:#0b1020; overflow:hidden;
+    font-family:'Apple SD Gothic Neo','Malgun Gothic',sans-serif; }
+  #wrap { position:relative; width:100%; height:100%;
+    display:flex; align-items:center; justify-content:center; }
+  #game { width:100%; max-width:900px; aspect-ratio:900/506;
+    background:#0b1020; border-radius:14px; touch-action:none; display:block; }
+  .overlay { position:absolute; inset:0; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; text-align:center; color:#fff;
+    background:rgba(8,12,28,.82); backdrop-filter:blur(3px);
+    border-radius:14px; padding:20px; gap:16px; }
+  .hidden { display:none !important; }
+  h1 { font-size:clamp(26px,5vw,44px); letter-spacing:-1px;
+    background:linear-gradient(90deg,#5ef0ff,#7c9bff,#c58bff);
+    -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .sub { color:#9fb0d0; font-size:clamp(13px,2.3vw,16px); margin-top:-6px; }
+  .modes { display:flex; gap:14px; flex-wrap:wrap; justify-content:center; margin-top:6px; }
+  .mode-btn { cursor:pointer; width:210px; max-width:42vw; border:2px solid #263256;
+    background:#141c38; border-radius:14px; padding:18px 16px; transition:.15s;
+    display:flex; flex-direction:column; gap:6px; align-items:center; }
+  .mode-btn:hover { transform:translateY(-3px); border-color:#5ef0ff; background:#182347; }
+  .mode-btn .ic { font-size:34px; }
+  .mode-btn .t { font-size:19px; font-weight:800; }
+  .mode-btn .d { font-size:12.5px; color:#9fb0d0; line-height:1.5; }
+  .badge { font-size:12px; font-weight:800; padding:3px 10px; border-radius:999px; }
+  .badge.easy { background:#123a1f; color:#7CFF6B; }
+  .badge.hard { background:#3a1220; color:#FF5E7E; }
+  .btn { cursor:pointer; border:none; border-radius:12px; padding:13px 26px;
+    font-size:16px; font-weight:800; color:#04122a;
+    background:linear-gradient(90deg,#5ef0ff,#8ab6ff); transition:.15s; }
+  .btn:hover { filter:brightness(1.08); transform:translateY(-2px); }
+  .btn.ghost { background:#1c264a; color:#cfe0ff; }
+  .stat-row { display:flex; gap:26px; margin:4px 0; }
+  .stat { display:flex; flex-direction:column; gap:2px; }
+  .stat .n { font-size:clamp(24px,5vw,40px); font-weight:900; color:#5ef0ff; }
+  .stat .l { font-size:12px; color:#9fb0d0; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; justify-content:center; }
+  .tip { font-size:12px; color:#7c8bb0; max-width:440px; line-height:1.6; }
+  .go-title { font-size:clamp(24px,5vw,40px); font-weight:900; color:#FF5E7E; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="900" height="506"></canvas>
+
+  <!-- 시작 / 모드 선택 -->
+  <div id="menu" class="overlay">
+    <h1>💎 리매치 다이아 러너</h1>
+    <div class="sub">점프(터치)해서 <b>머리로</b> 다이아를 먹고, 바닥 장애물은 넘고, <b>공중 폭탄 💣은 피해라!</b></div>
+    <div class="modes">
+      <div class="mode-btn" onclick="startGame('walk')">
+        <div class="ic">🚶</div>
+        <div class="t">걸어가기</div>
+        <span class="badge easy">쉬움 · 개당 +10 · 최대 100</span>
+        <div class="d">느리게 걸어요. 타이밍만 맞추면 안전하게 100까지.</div>
+      </div>
+      <div class="mode-btn" onclick="startGame('run')">
+        <div class="ic">🏃</div>
+        <div class="t">빠르게 뛰기</div>
+        <span class="badge hard">어려움 · 개당 +100 · 최대 1,000</span>
+        <div class="d">엄청 빨라요! 맞히기 어렵지만 최대 1,000까지.</div>
+      </div>
+    </div>
+    <div class="tip">💡 점프는 <b>땅에 있을 때만</b> 돼요(공중 연타 무효). 다이아 간격이 불규칙해서 매크로·자동연타로는 못 먹어요 — 눈으로 보고 타이밍!</div>
+  </div>
+
+  <!-- 게임 오버 -->
+  <div id="over" class="overlay hidden">
+    <div class="go-title" id="goTitle">게임 오버!</div>
+    <div class="stat-row">
+      <div class="stat"><span class="n" id="finalGems">0</span><span class="l">먹은 다이아</span></div>
+      <div class="stat"><span class="n" id="finalScore">0</span><span class="l">획득 💎</span></div>
+      <div class="stat"><span class="n" id="bestScore">0</span><span class="l">최고 기록</span></div>
+    </div>
+    <div class="row">
+      <button class="btn" onclick="retry()">다시하기</button>
+      <button class="btn ghost" onclick="toMenu()">모드 선택</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+const W = 900, H = 506;
+const groundY = H - 74;
+const GRAV = 0.9, JUMP_V = -16.4;
+
+// spd0=시작속도, spd1=최고속도, ramp=최고속도까지 거리, gap=스폰간격, grace=초반 서비스 다이아 수
+// w_*=스폰 확률 누적경계 (gem→obstacle→air→obs+gem→gem+air)
+const MODES = {
+  walk: { name:'걸어가기', gem:10, cap:100, color:'#7CFF6B',
+    spd0:4.0, spd1:7.6, ramp:5000, gapMin:230, gapMax:360, grace:1,
+    w_gem:0.26, w_obs:0.56, w_air:0.78, w_og:0.90 },
+  run:  { name:'빠르게 뛰기', gem:100, cap:1000, color:'#FF7E9B',
+    spd0:6.8, spd1:13.0, ramp:9000, gapMin:330, gapMax:560, grace:2,
+    w_gem:0.46, w_obs:0.56, w_air:0.80, w_og:0.88 },
+};
+
+let state = 'menu';   // menu | play | over
+let mode = null;
+let player, entities, floaters, clouds;
+let speed, dist, gems, score, graceLeft;
+let spawnGapLeft;
+let best = +(localStorage.getItem('rematch_best') || 0);
+
+const rand = (a,b) => a + Math.random()*(b-a);
+const overlap = (a,b) => a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y;
+
+function initClouds(){
+  clouds = [];
+  for(let i=0;i<5;i++) clouds.push({x:rand(0,W), y:rand(30,180), s:rand(0.2,0.6), r:rand(22,40)});
+}
+initClouds();
+
+function startGame(m){
+  mode = m;
+  speed = MODES[m].spd0;
+  player = { x:150, y:groundY-54, w:44, h:54, vy:0, onGround:true };
+  entities = []; floaters = [];
+  dist = 0; gems = 0; score = 0;
+  graceLeft = MODES[m].grace;
+  spawnGapLeft = 160;
+  state = 'play';
+  document.getElementById('menu').classList.add('hidden');
+  document.getElementById('over').classList.add('hidden');
+}
+function retry(){ startGame(mode); }
+function toMenu(){ state='menu'; document.getElementById('over').classList.add('hidden');
+  document.getElementById('menu').classList.remove('hidden'); }
+
+function jump(){
+  if(state !== 'play') return;
+  if(player.onGround){ player.vy = JUMP_V; player.onGround = false; } // 공중 연타 무효 = 매크로 방지
+}
+cv.addEventListener('pointerdown', jump);
+window.addEventListener('keydown', e => { if(e.code==='Space'){ e.preventDefault(); jump(); } });
+
+function makeGem(x, y){
+  if(y == null) y = groundY - player.h - rand(58, 122);
+  return { type:'gem', x, y, r:15, dead:false, spin:0 };
+}
+function makeObstacle(x){
+  const h = rand(34, 52);
+  return { type:'obs', x, y:groundY-h, w:26, h };
+}
+function makeAir(x, y){                 // 공중 폭탄 (다이아처럼 위에 떠 있지만 위험!)
+  if(y == null) y = groundY - player.h - rand(55, 118);
+  return { type:'air', x, y, r:17, spin:0 };
+}
+function spawnCluster(){
+  const m = MODES[mode], x = W + 40;
+  let hadObs = false;
+  if(graceLeft > 0){                       // 초반 서비스 다이아 (낮고 쉬움, 위험 없음)
+    graceLeft--;
+    entities.push(makeGem(x, groundY - player.h - rand(46, 66)));
+  } else {
+    const r = Math.random();
+    if(r < m.w_gem){ entities.push(makeGem(x)); }
+    else if(r < m.w_obs){ entities.push(makeObstacle(x)); hadObs = true; }
+    else if(r < m.w_air){ entities.push(makeAir(x)); }               // 공중 폭탄 단독 (안 뛰면 통과)
+    else if(r < m.w_og){ // 바닥 장애물 + 그 위 다이아 (점프 하나로 둘 다!)
+      entities.push(makeObstacle(x));
+      entities.push(makeGem(x+2, groundY - player.h - rand(70, 96)));
+      hadObs = true;
+    } else { // 헷갈리는 조합: 다이아 먹고 → 바로 뒤 공중 폭탄 피하기
+      entities.push(makeGem(x));
+      entities.push(makeAir(x + rand(160, 220)));
+    }
+  }
+  let gap = rand(m.gapMin, m.gapMax);
+  if(hadObs) gap = Math.max(gap, speed * 44);   // 강제 점프 후 착지 보장 → 억울한 죽음 방지
+  spawnGapLeft = gap;
+}
+
+function endGame(won){
+  state = 'over';
+  if(score > best){ best = score; localStorage.setItem('rematch_best', best); }
+  const t = document.getElementById('goTitle');
+  if(won){ t.textContent = '🎉 최대 달성!'; t.style.color = '#7CFF6B'; }
+  else   { t.textContent = '게임 오버!';    t.style.color = '#FF5E7E'; }
+  document.getElementById('finalGems').textContent = gems.toLocaleString();
+  document.getElementById('finalScore').textContent = score.toLocaleString();
+  document.getElementById('bestScore').textContent = best.toLocaleString();
+  document.getElementById('over').classList.remove('hidden');
+}
+
+function update(){
+  // 시작은 느리게 → 점점 빠르게
+  const md = MODES[mode];
+  speed = md.spd0 + (md.spd1 - md.spd0) * Math.min(1, dist / md.ramp);
+  dist += speed;
+
+  // 물리
+  player.vy += GRAV;
+  player.y += player.vy;
+  if(player.y >= groundY - player.h){ player.y = groundY - player.h; player.vy = 0; player.onGround = true; }
+
+  // 스폰
+  spawnGapLeft -= speed;
+  if(spawnGapLeft <= 0){ spawnCluster(); }
+
+  // 이동
+  for(const e of entities) e.x -= speed;
+  for(const c of clouds){ c.x -= c.s; if(c.x < -50){ c.x = W+50; c.y = rand(30,180); } }
+  for(const f of floaters){ f.y -= 1.1; f.life -= 1; }
+
+  // 충돌
+  const bodyB = { x:player.x+7, y:player.y+10, w:player.w-14, h:player.h-12 };
+  const headB = { x:player.x+3, y:player.y-4, w:player.w-6, h:26 };
+  const fullB = { x:player.x+4, y:player.y-4, w:player.w-8, h:player.h+6 };
+  for(const e of entities){
+    if(e.dead) continue;
+    if(e.type === 'gem'){
+      if(overlap(headB, { x:e.x-e.r, y:e.y-e.r, w:e.r*2, h:e.r*2 })){
+        e.dead = true; gems++; score += MODES[mode].gem;
+        floaters.push({ x:e.x, y:e.y, life:40, txt:'+'+MODES[mode].gem });
+        if(score >= MODES[mode].cap){ score = MODES[mode].cap; endGame(true); return; } // 최대 달성!
+      }
+    } else if(e.type === 'air'){       // 공중 폭탄에 닿으면 오버
+      if(overlap(fullB, { x:e.x-e.r, y:e.y-e.r, w:e.r*2, h:e.r*2 })){ endGame(false); return; }
+    } else {                            // 바닥 장애물
+      if(overlap(bodyB, { x:e.x, y:e.y, w:e.w, h:e.h })){ endGame(false); return; }
+    }
+    e.spin = (e.spin||0) + 0.08;
+  }
+  entities = entities.filter(e => e.x > -90 && !e.dead);
+  floaters = floaters.filter(f => f.life > 0);
+}
+
+// ---------- 렌더 ----------
+function drawBg(){
+  const g = ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#141a3a'); g.addColorStop(1,'#0b1020');
+  ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+  // 구름
+  ctx.fillStyle = 'rgba(120,140,220,.10)';
+  for(const c of clouds){
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, c.r, 0, 7); ctx.arc(c.x+c.r, c.y+6, c.r*0.8, 0, 7);
+    ctx.arc(c.x-c.r, c.y+8, c.r*0.7, 0, 7); ctx.fill();
+  }
+}
+function drawGround(){
+  ctx.fillStyle = '#182142'; ctx.fillRect(0, groundY, W, H-groundY);
+  ctx.strokeStyle = '#2b3a6b'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(0,groundY); ctx.lineTo(W,groundY); ctx.stroke();
+  // 움직이는 줄무늬 (속도감)
+  ctx.strokeStyle = 'rgba(94,240,255,.18)'; ctx.lineWidth = 2;
+  const off = dist % 60;
+  for(let x = -off; x < W; x += 60){
+    ctx.beginPath(); ctx.moveTo(x, groundY+18); ctx.lineTo(x-16, H); ctx.stroke();
+  }
+}
+function drawDiamond(x, y, r, spin){
+  ctx.save(); ctx.translate(x,y); ctx.rotate(Math.sin(spin)*0.15);
+  ctx.shadowColor = '#5ef0ff'; ctx.shadowBlur = 16;
+  ctx.beginPath(); ctx.moveTo(0,-r); ctx.lineTo(r*0.8,0); ctx.lineTo(0,r); ctx.lineTo(-r*0.8,0); ctx.closePath();
+  const g = ctx.createLinearGradient(-r,-r,r,r); g.addColorStop(0,'#aef6ff'); g.addColorStop(1,'#38c6ff');
+  ctx.fillStyle = g; ctx.fill();
+  ctx.shadowBlur = 0; ctx.strokeStyle = '#eaffff'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-r*0.3,-r*0.3); ctx.lineTo(0,0.5); ctx.strokeStyle='rgba(255,255,255,.8)'; ctx.stroke();
+  ctx.restore();
+}
+function drawObstacle(e){
+  ctx.save(); ctx.shadowColor='#ff4d6d'; ctx.shadowBlur=10;
+  ctx.fillStyle = '#e23c5b';
+  // 스파이크(삼각형 3개)
+  const n = 3, sw = e.w/n;
+  for(let i=0;i<n;i++){
+    ctx.beginPath();
+    ctx.moveTo(e.x+i*sw, e.y+e.h);
+    ctx.lineTo(e.x+i*sw+sw/2, e.y);
+    ctx.lineTo(e.x+i*sw+sw, e.y+e.h);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+}
+function drawAir(e){                      // 공중 폭탄 (스파이크 볼)
+  ctx.save(); ctx.translate(e.x, e.y); ctx.rotate(e.spin||0);
+  ctx.shadowColor = '#ff7b2e'; ctx.shadowBlur = 14;
+  ctx.fillStyle = '#ff6a3d';
+  const spikes = 9, r = e.r;
+  ctx.beginPath();
+  for(let i=0;i<spikes*2;i++){
+    const ang = Math.PI*i/spikes;
+    const rr = (i%2===0) ? r+6 : r;
+    ctx.lineTo(Math.cos(ang)*rr, Math.sin(ang)*rr);
+  }
+  ctx.closePath(); ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#3a0d00';
+  ctx.beginPath(); ctx.arc(0,0,r*0.55,0,7); ctx.fill();
+  ctx.fillStyle = '#ffd24d';
+  ctx.beginPath(); ctx.arc(0,0,r*0.2,0,7); ctx.fill();
+  ctx.restore();
+}
+function drawPlayer(){
+  const p = player, col = MODES[mode].color;
+  const run = Math.sin(dist*0.03) * 6;
+  // 다리
+  ctx.fillStyle = '#26304f';
+  if(p.onGround){
+    ctx.fillRect(p.x+8, p.y+p.h-2, 10, 12+run);
+    ctx.fillRect(p.x+p.w-18, p.y+p.h-2, 10, 12-run);
+  } else {
+    ctx.fillRect(p.x+8, p.y+p.h-2, 10, 8);
+    ctx.fillRect(p.x+p.w-18, p.y+p.h-2, 10, 8);
+  }
+  // 몸
+  ctx.fillStyle = col;
+  roundRect(p.x+4, p.y+18, p.w-8, p.h-20, 8); ctx.fill();
+  // 머리
+  ctx.beginPath(); ctx.arc(p.x+p.w/2, p.y+12, 15, 0, 7); ctx.fill();
+  // 눈
+  ctx.fillStyle = '#0b1020';
+  ctx.beginPath(); ctx.arc(p.x+p.w/2+6, p.y+11, 3, 0, 7); ctx.fill();
+}
+function roundRect(x,y,w,h,r){
+  ctx.beginPath(); ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+}
+function drawHUD(){
+  ctx.fillStyle = '#fff'; ctx.font = '900 26px sans-serif'; ctx.textAlign='left';
+  ctx.fillText('💎 ' + score.toLocaleString(), 20, 40);
+  ctx.font = '600 13px sans-serif'; ctx.fillStyle = '#9fb0d0';
+  ctx.fillText('먹은 다이아 ' + gems + ' · ' + MODES[mode].name, 22, 60);
+  ctx.textAlign = 'right'; ctx.fillStyle = '#5ef0ff'; ctx.font='700 14px sans-serif';
+  ctx.fillText('최고 ' + best.toLocaleString(), W-20, 34);
+  ctx.textAlign = 'left';
+}
+function drawFloaters(){
+  ctx.font = '800 18px sans-serif'; ctx.textAlign='center';
+  for(const f of floaters){
+    ctx.fillStyle = 'rgba(94,240,255,'+(f.life/40)+')';
+    ctx.fillText(f.txt, f.x, f.y);
+  }
+  ctx.textAlign = 'left';
+}
+
+function render(){
+  drawBg();
+  if(state === 'play' || state === 'over'){
+    drawGround();
+    for(const e of entities){
+      if(e.type==='gem') drawDiamond(e.x, e.y, e.r, e.spin||0);
+      else if(e.type==='air') drawAir(e);
+      else drawObstacle(e);
+    }
+    drawPlayer();
+    drawFloaters();
+    drawHUD();
+  } else {
+    drawGround();
+  }
+}
+
+function frame(){
+  if(state === 'play') update();
+  render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
